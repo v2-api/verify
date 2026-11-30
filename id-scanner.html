@@ -1,0 +1,677 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ID Scanner</title>
+</head>
+
+<body>
+
+<section>
+  <h2>ID Scanner</h2>
+
+  <video id="video" autoplay playsinline muted width="320"></video>
+
+  <br>
+
+  <button id="start">Start Scanner</button>
+  <button id="stop" disabled>Stop Scanner</button>
+
+  <p id="status">Camera stopped.</p>
+
+  <hr>
+
+  <h3>Scanned Information</h3>
+
+  <label id="lastLabel">Last Name</label><br>
+  <input id="DCS" readonly><br>
+
+  <label id="firstLabel">First Name</label><br>
+  <input id="DAC" readonly><br>
+
+  <label id="middleLabel">Middle Name</label><br>
+  <input id="DAD" readonly><br>
+
+  <label>License Number</label><br>
+  <input id="DAQ" readonly><br>
+
+  <label>Issue Date</label><br>
+  <input id="DBD" readonly><br>
+
+  <label>Date of Birth</label><br>
+  <input id="DBB" readonly><br>
+
+  <label>Expiration Date</label><br>
+  <input id="DBA" readonly><br>
+
+  <label>Sex</label><br>
+  <input id="DBC" readonly><br>
+
+  <label>Height</label><br>
+  <input id="DAU" readonly><br>
+
+  <label>Eye Color</label><br>
+  <input id="DAY" readonly><br>
+
+  <label>Street Address</label><br>
+  <input id="DAG" readonly><br>
+
+  <label>City</label><br>
+  <input id="DAI" readonly><br>
+
+  <label>State</label><br>
+  <input id="DAJ" readonly><br>
+
+  <label>ZIP Code</label><br>
+  <input id="DAK" readonly><br>
+
+  <label>Classification</label><br>
+  <input id="DCA" readonly><br>
+
+  <label>Restrictions</label><br>
+  <input id="DCB" readonly><br>
+
+  <label>Endorsements</label><br>
+  <input id="DCD" readonly><br>
+
+  <details>
+    <summary>Debug Information</summary>
+
+    <br>
+
+    <label>ANSI Header</label><br>
+    <input id="ANSI" readonly><br>
+
+    <label>Document Discriminator</label><br>
+    <input id="DCF" readonly><br>
+
+    <label>Inventory Control Number</label><br>
+    <input id="DCK" readonly><br>
+  </details>
+
+  <hr>
+
+  <button id="clear">Clear Results</button>
+</section>
+
+<script type="module">
+import { readBarcodes } from
+  "https://esm.sh/zxing-wasm/reader";
+
+const video = document.getElementById("video");
+const status = document.getElementById("status");
+const startButton = document.getElementById("start");
+const stopButton = document.getElementById("stop");
+
+const canvas = document.createElement("canvas");
+const context = canvas.getContext("2d", {
+  willReadFrequently: true
+});
+
+let stream = null;
+let scanning = false;
+let busy = false;
+let animationFrame = null;
+
+const fields = [
+  "DCS", "DAC", "DAD",
+  "DAQ", "DBD", "DBB", "DBA", "DBC",
+  "DAU", "DAY", "DAG", "DAI", "DAJ", "DAK",
+  "DCA", "DCB", "DCD",
+  "DCF", "DCK", "ANSI"
+];
+
+const truncationFields = ["DDE", "DDF", "DDG"];
+
+function clearFields() {
+  [...fields, ...truncationFields].forEach(code => {
+    const element = document.getElementById(code);
+    if (element) element.value = "";
+  });
+
+  document.getElementById("lastLabel").textContent =
+    "Last Name";
+
+  document.getElementById("firstLabel").textContent =
+    "First Name";
+
+  document.getElementById("middleLabel").textContent =
+    "Middle Name";
+}
+
+function parseBarcode(raw) {
+  const codes = [
+    ...fields.filter(code => code !== "ANSI"),
+    ...truncationFields
+  ].sort((a, b) => b.length - a.length);
+
+  const result = {};
+
+  const ansi = raw.match(/ANSI[^\r\n]*/);
+
+  if (ansi) {
+    result.ANSI = ansi[0].trim();
+  }
+
+  const regex = new RegExp(
+    `(?:^|[\\r\\n\\x1c\\x1d\\x1e\\x1f])` +
+    `(${codes.join("|")})([^\\r\\n\\x1c\\x1d\\x1e\\x1f]*)`,
+    "g"
+  );
+
+  let match;
+
+  while ((match = regex.exec(raw)) !== null) {
+    result[match[1]] = match[2].trim();
+  }
+
+  return result;
+}
+
+function populateFields(data) {
+  let count = 0;
+
+  fields.forEach(code => {
+    const input = document.getElementById(code);
+
+    if (data[code] !== undefined) {
+      let value = data[code];
+
+      // Convert sex codes to readable values.
+      if (code === "DBC") {
+        if (value === "1") value = "M";
+        else if (value === "2") value = "F";
+      }
+
+      input.value = value;
+      count++;
+    }
+  });
+
+  // Display truncation in the name labels.
+  const truncations = [
+    ["DDE", "lastLabel", "Last Name"],
+    ["DDF", "firstLabel", "First Name"],
+    ["DDG", "middleLabel", "Middle Name"]
+  ];
+
+  truncations.forEach(([code, labelId, name]) => {
+    const value = data[code];
+    const label = document.getElementById(labelId);
+
+    if (value === "T") {
+      label.textContent = name + " (truncated)";
+    } else if (value === "N") {
+      label.textContent = name + " (not truncated)";
+    } else if (value === "U") {
+      label.textContent = name + " (truncation unknown)";
+    }
+  });
+
+  return count;
+}
+
+async function scanFrame() {
+  if (!scanning) return;
+
+  if (
+    !busy &&
+    video.readyState >= 2 &&
+    video.videoWidth > 0
+  ) {
+    busy = true;
+
+    try {
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+
+      context.drawImage(
+        video, 0, 0, canvas.width, canvas.height
+      );
+
+      const imageData = context.getImageData(
+        0, 0, canvas.width, canvas.height
+      );
+
+      const results = await readBarcodes(imageData, {
+        formats: ["PDF417"],
+        tryHarder: true,
+        maxNumberOfSymbols: 1
+      });
+
+      const barcode = results.find(
+        result => result.format === "PDF417"
+      );
+
+      if (barcode) {
+        const data = parseBarcode(barcode.text);
+        const count = populateFields(data);
+
+        if (count > 0) {
+          status.textContent =
+            `${count} fields detected successfully.`;
+
+          stopScanner();
+          return;
+        }
+      }
+
+    } catch (error) {
+      console.error(error);
+    } finally {
+      busy = false;
+    }
+  }
+
+  if (scanning) {
+    animationFrame = requestAnimationFrame(scanFrame);
+  }
+}
+
+async function startScanner() {
+  try {
+    clearFields();
+
+    status.textContent = "Starting camera...";
+
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: {
+        facingMode: { ideal: "environment" },
+        width: { ideal: 1920 },
+        height: { ideal: 1080 }
+      },
+      audio: false
+    });
+
+    video.srcObject = stream;
+    await video.play();
+
+    scanning = true;
+
+    startButton.disabled = true;
+    stopButton.disabled = false;
+
+    status.textContent = "Scanning for PDF417 barcode...";
+
+    scanFrame();
+
+  } catch (error) {
+    status.textContent = "Camera error: " + error.message;
+  }
+}
+
+function stopScanner() {
+  scanning = false;
+
+  if (animationFrame) {
+    cancelAnimationFrame(animationFrame);
+  }
+
+  if (stream) {
+    stream.getTracks().forEach(track => track.stop());
+    stream = null;
+  }
+
+  video.srcObject = null;
+
+  startButton.disabled = false;
+  stopButton.disabled = true;
+
+  if (status.textContent === "Scanning for PDF417 barcode...") {
+    status.textContent = "Scanner stopped.";
+  }
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ID Scanner</title>
+</head>
+
+<body>
+
+<section>
+  <h2>ID Scanner</h2>
+
+  <video id="video" autoplay playsinline muted width="320"></video>
+
+  <br>
+
+  <button id="start">Start Scanner</button>
+  <button id="stop" disabled>Stop Scanner</button>
+
+  <p id="status">Camera stopped.</p>
+
+  <hr>
+
+  <h3>Scanned Information</h3>
+
+  <label id="lastLabel">Last Name</label><br>
+  <input id="DCS" readonly><br>
+
+  <label id="firstLabel">First Name</label><br>
+  <input id="DAC" readonly><br>
+
+  <label id="middleLabel">Middle Name</label><br>
+  <input id="DAD" readonly><br>
+
+  <label>License Number</label><br>
+  <input id="DAQ" readonly><br>
+
+  <label>Issue Date</label><br>
+  <input id="DBD" readonly><br>
+
+  <label>Date of Birth</label><br>
+  <input id="DBB" readonly><br>
+
+  <label>Expiration Date</label><br>
+  <input id="DBA" readonly><br>
+
+  <label>Sex</label><br>
+  <input id="DBC" readonly><br>
+
+  <label>Height</label><br>
+  <input id="DAU" readonly><br>
+
+  <label>Eye Color</label><br>
+  <input id="DAY" readonly><br>
+
+  <label>Street Address</label><br>
+  <input id="DAG" readonly><br>
+
+  <label>City</label><br>
+  <input id="DAI" readonly><br>
+
+  <label>State</label><br>
+  <input id="DAJ" readonly><br>
+
+  <label>ZIP Code</label><br>
+  <input id="DAK" readonly><br>
+
+  <label>Classification</label><br>
+  <input id="DCA" readonly><br>
+
+  <label>Restrictions</label><br>
+  <input id="DCB" readonly><br>
+
+  <label>Endorsements</label><br>
+  <input id="DCD" readonly><br>
+
+  <details>
+    <summary>Debug Information</summary>
+
+    <br>
+
+    <label>ANSI Header</label><br>
+    <input id="ANSI" readonly><br>
+
+    <label>Document Discriminator</label><br>
+    <input id="DCF" readonly><br>
+
+    <label>Inventory Control Number</label><br>
+    <input id="DCK" readonly><br>
+  </details>
+
+  <hr>
+
+  <button id="clear">Clear Results</button>
+</section>
+
+<script type="module">
+import { readBarcodes } from
+  "https://esm.sh/zxing-wasm/reader";
+
+const video = document.getElementById("video");
+const status = document.getElementById("status");
+const startButton = document.getElementById("start");
+const stopButton = document.getElementById("stop");
+
+const canvas = document.createElement("canvas");
+const context = canvas.getContext("2d", {
+  willReadFrequently: true
+});
+
+let stream = null;
+let scanning = false;
+let busy = false;
+let animationFrame = null;
+
+const fields = [
+  "DCS", "DAC", "DAD",
+  "DAQ", "DBD", "DBB", "DBA", "DBC",
+  "DAU", "DAY", "DAG", "DAI", "DAJ", "DAK",
+  "DCA", "DCB", "DCD",
+  "DCF", "DCK", "ANSI"
+];
+
+const truncationFields = ["DDE", "DDF", "DDG"];
+
+function clearFields() {
+  [...fields, ...truncationFields].forEach(code => {
+    const element = document.getElementById(code);
+    if (element) element.value = "";
+  });
+
+  document.getElementById("lastLabel").textContent =
+    "Last Name";
+
+  document.getElementById("firstLabel").textContent =
+    "First Name";
+
+  document.getElementById("middleLabel").textContent =
+    "Middle Name";
+}
+
+function parseBarcode(raw) {
+  const codes = [
+    ...fields.filter(code => code !== "ANSI"),
+    ...truncationFields
+  ].sort((a, b) => b.length - a.length);
+
+  const result = {};
+
+  const ansi = raw.match(/ANSI[^\r\n]*/);
+
+  if (ansi) {
+    result.ANSI = ansi[0].trim();
+  }
+
+  const regex = new RegExp(
+    `(?:^|[\\r\\n\\x1c\\x1d\\x1e\\x1f])` +
+    `(${codes.join("|")})([^\\r\\n\\x1c\\x1d\\x1e\\x1f]*)`,
+    "g"
+  );
+
+  let match;
+
+  while ((match = regex.exec(raw)) !== null) {
+    result[match[1]] = match[2].trim();
+  }
+
+  return result;
+}
+
+function populateFields(data) {
+  let count = 0;
+
+  fields.forEach(code => {
+    const input = document.getElementById(code);
+
+    if (data[code] !== undefined) {
+      let value = data[code];
+
+      // Convert sex codes to readable values.
+      if (code === "DBC") {
+        if (value === "1") value = "M";
+        else if (value === "2") value = "F";
+      }
+
+      input.value = value;
+      count++;
+    }
+  });
+
+  // Display truncation in the name labels.
+  const truncations = [
+    ["DDE", "lastLabel", "Last Name"],
+    ["DDF", "firstLabel", "First Name"],
+    ["DDG", "middleLabel", "Middle Name"]
+  ];
+
+  truncations.forEach(([code, labelId, name]) => {
+    const value = data[code];
+    const label = document.getElementById(labelId);
+
+    if (value === "T") {
+      label.textContent = name + " (truncated)";
+    } else if (value === "N") {
+      label.textContent = name + " (not truncated)";
+    } else if (value === "U") {
+      label.textContent = name + " (truncation unknown)";
+    }
+  });
+
+  return count;
+}
+
+async function scanFrame() {
+  if (!scanning) return;
+
+  if (
+    !busy &&
+    video.readyState >= 2 &&
+    video.videoWidth > 0
+  ) {
+    busy = true;
+
+    try {
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+
+      context.drawImage(
+        video, 0, 0, canvas.width, canvas.height
+      );
+
+      const imageData = context.getImageData(
+        0, 0, canvas.width, canvas.height
+      );
+
+      const results = await readBarcodes(imageData, {
+        formats: ["PDF417"],
+        tryHarder: true,
+        maxNumberOfSymbols: 1
+      });
+
+      const barcode = results.find(
+        result => result.format === "PDF417"
+      );
+
+      if (barcode) {
+        const data = parseBarcode(barcode.text);
+        const count = populateFields(data);
+
+        if (count > 0) {
+          status.textContent =
+            `${count} fields detected successfully.`;
+
+          stopScanner();
+          return;
+        }
+      }
+
+    } catch (error) {
+      console.error(error);
+    } finally {
+      busy = false;
+    }
+  }
+
+  if (scanning) {
+    animationFrame = requestAnimationFrame(scanFrame);
+  }
+}
+
+async function startScanner() {
+  try {
+    clearFields();
+
+    status.textContent = "Starting camera...";
+
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: {
+        facingMode: { ideal: "environment" },
+        width: { ideal: 1920 },
+        height: { ideal: 1080 }
+      },
+      audio: false
+    });
+
+    video.srcObject = stream;
+    await video.play();
+
+    scanning = true;
+
+    startButton.disabled = true;
+    stopButton.disabled = false;
+
+    status.textContent = "Scanning for PDF417 barcode...";
+
+    scanFrame();
+
+  } catch (error) {
+    status.textContent = "Camera error: " + error.message;
+  }
+}
+
+function stopScanner() {
+  scanning = false;
+
+  if (animationFrame) {
+    cancelAnimationFrame(animationFrame);
+  }
+
+  if (stream) {
+    stream.getTracks().forEach(track => track.stop());
+    stream = null;
+  }
+
+  video.srcObject = null;
+
+  startButton.disabled = false;
+  stopButton.disabled = true;
+
+  if (status.textContent === "Scanning for PDF417 barcode...") {
+    status.textContent = "Scanner stopped.";
+  }
+}
+
+startButton.addEventListener("click", startScanner);
+stopButton.addEventListener("click", stopScanner);
+
+document.getElementById("clear").addEventListener(
+  "click", () => {
+    clearFields();
+    status.textContent = "Results cleared.";
+  }
+);
+
+</script>
+</body>
+</html>
+
+}
+
+startButton.addEventListener("click", startScanner);
+stopButton.addEventListener("click", stopScanner);
+
+document.getElementById("clear").addEventListener(
+  "click", () => {
+    clearFields();
+    status.textContent = "Results cleared.";
+  }
+);
+
+</script>
+</body>
+</html>
