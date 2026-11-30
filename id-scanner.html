@@ -7,15 +7,24 @@
 <title>ID Scanner</title>
 
 <style>
-  video {
+  #cameraPanel[hidden],
+  #results[hidden] {
+    display: none;
+  }
+
+  #camera {
     width: 100%;
-    max-width: 320px;
+    max-width: 420px;
+    aspect-ratio: 16 / 9;
+    overflow: hidden;
     background: #000;
   }
 
-  #results[hidden],
-  #camera[hidden] {
-    display: none;
+  video {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
   }
 </style>
 </head>
@@ -23,23 +32,25 @@
 <body>
 
 <section>
+
   <h2>ID Scanner</h2>
 
-  <div id="camera">
-    <video id="video" autoplay playsinline muted></video>
+  <div id="cameraPanel">
+
+    <div id="camera">
+      <video id="video" autoplay playsinline muted></video>
+    </div>
+
+    <button id="start">Start Scanner</button>
+    <button id="stop" disabled>Stop Scanner</button>
+
+    <hr>
+
   </div>
 
-  <br>
-
-  <button id="start">Start Scanner</button>
-  <button id="stop" disabled>Stop Scanner</button>
-
-  <p id="status">Camera stopped.</p>
 </section>
 
 <section id="results" hidden>
-
-  <hr>
 
   <h3>Scanned Information</h3>
 
@@ -120,8 +131,7 @@ import { readBarcodes } from
   "https://esm.sh/zxing-wasm/reader";
 
 const video = document.getElementById("video");
-const camera = document.getElementById("camera");
-const status = document.getElementById("status");
+const cameraPanel = document.getElementById("cameraPanel");
 
 const startButton = document.getElementById("start");
 const stopButton = document.getElementById("stop");
@@ -253,6 +263,7 @@ function populateFields(data) {
     }
   });
 
+  // Name truncation information.
   const truncations = [
     ["DDE", "lastLabel", "Last Name"],
     ["DDF", "firstLabel", "First Name"],
@@ -275,6 +286,57 @@ function populateFields(data) {
   return count;
 }
 
+// Crop the center of the video to match the 16:9 preview.
+function captureFrame() {
+  const sourceWidth = video.videoWidth;
+  const sourceHeight = video.videoHeight;
+
+  const targetRatio = 16 / 9;
+  const sourceRatio = sourceWidth / sourceHeight;
+
+  let cropWidth;
+  let cropHeight;
+  let offsetX;
+  let offsetY;
+
+  if (sourceRatio > targetRatio) {
+    cropHeight = sourceHeight;
+    cropWidth = sourceHeight * targetRatio;
+
+    offsetX = (sourceWidth - cropWidth) / 2;
+    offsetY = 0;
+
+  } else {
+    cropWidth = sourceWidth;
+    cropHeight = sourceWidth / targetRatio;
+
+    offsetX = 0;
+    offsetY = (sourceHeight - cropHeight) / 2;
+  }
+
+  canvas.width = 1280;
+  canvas.height = 720;
+
+  context.drawImage(
+    video,
+    offsetX,
+    offsetY,
+    cropWidth,
+    cropHeight,
+    0,
+    0,
+    canvas.width,
+    canvas.height
+  );
+
+  return context.getImageData(
+    0,
+    0,
+    canvas.width,
+    canvas.height
+  );
+}
+
 async function scanFrame() {
   if (!scanning) return;
 
@@ -286,16 +348,7 @@ async function scanFrame() {
     busy = true;
 
     try {
-      canvas.width = video.videoWidth;
-      canvas.height = video.videoHeight;
-
-      context.drawImage(
-        video, 0, 0, canvas.width, canvas.height
-      );
-
-      const imageData = context.getImageData(
-        0, 0, canvas.width, canvas.height
-      );
+      const imageData = captureFrame();
 
       const results = await readBarcodes(imageData, {
         formats: ["PDF417"],
@@ -314,13 +367,10 @@ async function scanFrame() {
         if (count > 0) {
           resultsSection.hidden = false;
 
-          status.textContent =
-            `${count} fields detected successfully.`;
-
           stopScanner();
 
-          // Hide camera after successful scan.
-          camera.hidden = true;
+          // Hide camera and all scanner controls.
+          cameraPanel.hidden = true;
 
           return;
         }
@@ -343,11 +393,7 @@ async function startScanner() {
     clearFields();
 
     resultsSection.hidden = true;
-
-    // Show camera when starting a new scan.
-    camera.hidden = false;
-
-    status.textContent = "Starting camera...";
+    cameraPanel.hidden = false;
 
     stream = await navigator.mediaDevices.getUserMedia({
       video: {
@@ -366,12 +412,10 @@ async function startScanner() {
     startButton.disabled = true;
     stopButton.disabled = false;
 
-    status.textContent = "Scanning for PDF417 barcode...";
-
     scanFrame();
 
   } catch (error) {
-    status.textContent = "Camera error: " + error.message;
+    console.error("Camera error:", error);
     stopScanner();
   }
 }
@@ -393,28 +437,20 @@ function stopScanner() {
 
   startButton.disabled = false;
   stopButton.disabled = true;
-
-  if (status.textContent === "Scanning for PDF417 barcode...") {
-    status.textContent = "Scanner stopped.";
-  }
 }
 
-// Start scanner.
 startButton.addEventListener("click", startScanner);
 
-// Stop scanner.
 stopButton.addEventListener("click", stopScanner);
 
-// Clear all fields and hide results.
+// Clear fields and restore scanner controls.
 document.getElementById("clear").addEventListener("click", () => {
   stopScanner();
 
   clearFields();
 
   resultsSection.hidden = true;
-  camera.hidden = true;
-
-  status.textContent = "Fields cleared.";
+  cameraPanel.hidden = false;
 });
 
 </script>
