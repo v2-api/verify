@@ -1,11 +1,11 @@
+
 <!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ID Scanner</title>
+<title>PDF417 ID Scanner</title>
 </head>
-
 <body>
 
 <section>
@@ -24,71 +24,86 @@
 
   <h3>Scanned Information</h3>
 
-  <label id="lastLabel">Last Name</label><br>
+  <label>ANSI Header</label>
+  <input id="ANSI" readonly><br>
+
+  <label>Last Name (DCS)</label>
   <input id="DCS" readonly><br>
 
-  <label id="firstLabel">First Name</label><br>
+  <label>Last Name Truncation (DDE)</label>
+  <input id="DDE" readonly><br>
+
+  <label>First Name (DAC)</label>
   <input id="DAC" readonly><br>
 
-  <label id="middleLabel">Middle Name</label><br>
+  <label>First Name Truncation (DDF)</label>
+  <input id="DDF" readonly><br>
+
+  <label>Middle Name (DAD)</label>
   <input id="DAD" readonly><br>
 
-  <label>License Number</label><br>
+  <label>Middle Name Truncation (DDG)</label>
+  <input id="DDG" readonly><br>
+
+  <label>License Number (DAQ)</label>
   <input id="DAQ" readonly><br>
 
-  <label>Issue Date</label><br>
+  <label>Issue Date (DBD)</label>
   <input id="DBD" readonly><br>
 
-  <label>Date of Birth</label><br>
+  <label>Date of Birth (DBB)</label>
   <input id="DBB" readonly><br>
 
-  <label>Expiration Date</label><br>
+  <label>Expiration Date (DBA)</label>
   <input id="DBA" readonly><br>
 
-  <label>Sex</label><br>
+  <label>Sex (DBC)</label>
   <input id="DBC" readonly><br>
 
-  <label>Height</label><br>
+  <label>Height (DAU)</label>
   <input id="DAU" readonly><br>
 
-  <label>Eye Color</label><br>
+  <label>Eye Color (DAY)</label>
   <input id="DAY" readonly><br>
 
-  <label>Street Address</label><br>
+  <label>Street Address (DAG)</label>
   <input id="DAG" readonly><br>
 
-  <label>City</label><br>
+  <label>City (DAI)</label>
   <input id="DAI" readonly><br>
 
-  <label>State</label><br>
+  <label>State (DAJ)</label>
   <input id="DAJ" readonly><br>
 
-  <label>ZIP Code</label><br>
+  <label>ZIP Code (DAK)</label>
   <input id="DAK" readonly><br>
 
-  <label>Classification</label><br>
+  <label>Classification (DCA)</label>
   <input id="DCA" readonly><br>
 
-  <label>Restrictions</label><br>
+  <label>Restrictions (DCB)</label>
   <input id="DCB" readonly><br>
 
-  <label>Endorsements</label><br>
+  <label>Endorsements (DCD)</label>
   <input id="DCD" readonly><br>
 
-  <details>
-    <summary>Debug Information</summary>
+  <label>Document Discriminator (DCF)</label>
+  <input id="DCF" readonly><br>
 
-    <br>
+  <label>Country (DCG)</label>
+  <input id="DCG" readonly><br>
 
-    <label>ANSI Header</label><br>
-    <input id="ANSI" readonly><br>
+  <label>Inventory Control Number (DCK)</label>
+  <input id="DCK" readonly><br>
 
-    <label>Document Discriminator</label><br>
-    <input id="DCF" readonly><br>
+  <label>Compliance Type (DDA)</label>
+  <input id="DDA" readonly><br>
 
-    <label>Inventory Control Number</label><br>
-    <input id="DCK" readonly><br>
-  </details>
+  <label>Card Revision Date (DDB)</label>
+  <input id="DDB" readonly><br>
+
+  <label>State-Specific Data (ZM)</label>
+  <input id="ZM" readonly><br>
 
   <hr>
 
@@ -115,55 +130,58 @@ let busy = false;
 let animationFrame = null;
 
 const fields = [
-  "DCS", "DAC", "DAD",
-  "DAQ", "DBD", "DBB", "DBA", "DBC",
-  "DAU", "DAY", "DAG", "DAI", "DAJ", "DAK",
-  "DCA", "DCB", "DCD",
-  "DCF", "DCK", "ANSI"
+  "DCS", "DDE", "DAC", "DDF", "DAD", "DDG",
+  "DAQ", "DBD", "DBB", "DBA", "DBC", "DAU",
+  "DAY", "DAG", "DAI", "DAJ", "DAK", "DCA",
+  "DCB", "DCD", "DCF", "DCG", "DCK", "DDA",
+  "DDB", "ANSI", "ZM"
 ];
 
-const truncationFields = ["DDE", "DDF", "DDG"];
-
 function clearFields() {
-  [...fields, ...truncationFields].forEach(code => {
-    const element = document.getElementById(code);
-    if (element) element.value = "";
+  fields.forEach(code => {
+    document.getElementById(code).value = "";
   });
-
-  document.getElementById("lastLabel").textContent =
-    "Last Name";
-
-  document.getElementById("firstLabel").textContent =
-    "First Name";
-
-  document.getElementById("middleLabel").textContent =
-    "Middle Name";
 }
 
 function parseBarcode(raw) {
-  const codes = [
-    ...fields.filter(code => code !== "ANSI"),
-    ...truncationFields
-  ].sort((a, b) => b.length - a.length);
+  const codes = fields.filter(code =>
+    code !== "ANSI" && code !== "ZM"
+  );
 
   const result = {};
 
+  // Extract the ANSI header
   const ansi = raw.match(/ANSI[^\r\n]*/);
 
   if (ansi) {
     result.ANSI = ansi[0].trim();
   }
 
+  // Extract AAMVA data fields
+  const alternatives = codes.join("|");
+
   const regex = new RegExp(
-    `(?:^|[\\r\\n\\x1c\\x1d\\x1e\\x1f])` +
-    `(${codes.join("|")})([^\\r\\n\\x1c\\x1d\\x1e\\x1f]*)`,
+    `(${alternatives})([\\s\\S]*?)(?=${alternatives}|$)`,
     "g"
   );
 
   let match;
 
   while ((match = regex.exec(raw)) !== null) {
-    result[match[1]] = match[2].trim();
+    const code = match[1];
+
+    const value = match[2]
+      .replace(/[\r\n\x1c\x1d\x1e\x1f]/g, "")
+      .trim();
+
+    result[code] = value;
+  }
+
+  // Capture jurisdiction-specific data
+  const zm = raw.match(/ZM[A-Z0-9]+/);
+
+  if (zm) {
+    result.ZM = zm[0];
   }
 
   return result;
@@ -176,36 +194,8 @@ function populateFields(data) {
     const input = document.getElementById(code);
 
     if (data[code] !== undefined) {
-      let value = data[code];
-
-      // Convert sex codes to readable values.
-      if (code === "DBC") {
-        if (value === "1") value = "M";
-        else if (value === "2") value = "F";
-      }
-
-      input.value = value;
+      input.value = data[code];
       count++;
-    }
-  });
-
-  // Display truncation in the name labels.
-  const truncations = [
-    ["DDE", "lastLabel", "Last Name"],
-    ["DDF", "firstLabel", "First Name"],
-    ["DDG", "middleLabel", "Middle Name"]
-  ];
-
-  truncations.forEach(([code, labelId, name]) => {
-    const value = data[code];
-    const label = document.getElementById(labelId);
-
-    if (value === "T") {
-      label.textContent = name + " (truncated)";
-    } else if (value === "N") {
-      label.textContent = name + " (not truncated)";
-    } else if (value === "U") {
-      label.textContent = name + " (truncation unknown)";
     }
   });
 
@@ -240,23 +230,24 @@ async function scanFrame() {
         maxNumberOfSymbols: 1
       });
 
-      const barcode = results.find(
-        result => result.format === "PDF417"
-      );
+      if (results.length > 0) {
+        const barcode = results.find(
+          result => result.format === "PDF417"
+        );
 
-      if (barcode) {
-        const data = parseBarcode(barcode.text);
-        const count = populateFields(data);
+        if (barcode) {
+          const data = parseBarcode(barcode.text);
+          const count = populateFields(data);
 
-        if (count > 0) {
-          status.textContent =
-            `${count} fields detected successfully.`;
+          if (count > 0) {
+            status.textContent =
+              `Barcode detected. ${count} fields populated.`;
 
-          stopScanner();
-          return;
+            stopScanner();
+            return;
+          }
         }
       }
-
     } catch (error) {
       console.error(error);
     } finally {
@@ -285,6 +276,7 @@ async function startScanner() {
     });
 
     video.srcObject = stream;
+
     await video.play();
 
     scanning = true;
@@ -292,12 +284,14 @@ async function startScanner() {
     startButton.disabled = true;
     stopButton.disabled = false;
 
-    status.textContent = "Scanning for PDF417 barcode...";
+    status.textContent =
+      "Scanning for PDF417 barcode...";
 
     scanFrame();
 
   } catch (error) {
-    status.textContent = "Camera error: " + error.message;
+    status.textContent =
+      "Camera error: " + error.message;
   }
 }
 
@@ -318,348 +312,10 @@ function stopScanner() {
   startButton.disabled = false;
   stopButton.disabled = true;
 
-  if (status.textContent === "Scanning for PDF417 barcode...") {
+  if (status.textContent ===
+      "Scanning for PDF417 barcode...") {
     status.textContent = "Scanner stopped.";
   }
-<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ID Scanner</title>
-</head>
-
-<body>
-
-<section>
-  <h2>ID Scanner</h2>
-
-  <video id="video" autoplay playsinline muted width="320"></video>
-
-  <br>
-
-  <button id="start">Start Scanner</button>
-  <button id="stop" disabled>Stop Scanner</button>
-
-  <p id="status">Camera stopped.</p>
-
-  <hr>
-
-  <h3>Scanned Information</h3>
-
-  <label id="lastLabel">Last Name</label><br>
-  <input id="DCS" readonly><br>
-
-  <label id="firstLabel">First Name</label><br>
-  <input id="DAC" readonly><br>
-
-  <label id="middleLabel">Middle Name</label><br>
-  <input id="DAD" readonly><br>
-
-  <label>License Number</label><br>
-  <input id="DAQ" readonly><br>
-
-  <label>Issue Date</label><br>
-  <input id="DBD" readonly><br>
-
-  <label>Date of Birth</label><br>
-  <input id="DBB" readonly><br>
-
-  <label>Expiration Date</label><br>
-  <input id="DBA" readonly><br>
-
-  <label>Sex</label><br>
-  <input id="DBC" readonly><br>
-
-  <label>Height</label><br>
-  <input id="DAU" readonly><br>
-
-  <label>Eye Color</label><br>
-  <input id="DAY" readonly><br>
-
-  <label>Street Address</label><br>
-  <input id="DAG" readonly><br>
-
-  <label>City</label><br>
-  <input id="DAI" readonly><br>
-
-  <label>State</label><br>
-  <input id="DAJ" readonly><br>
-
-  <label>ZIP Code</label><br>
-  <input id="DAK" readonly><br>
-
-  <label>Classification</label><br>
-  <input id="DCA" readonly><br>
-
-  <label>Restrictions</label><br>
-  <input id="DCB" readonly><br>
-
-  <label>Endorsements</label><br>
-  <input id="DCD" readonly><br>
-
-  <details>
-    <summary>Debug Information</summary>
-
-    <br>
-
-    <label>ANSI Header</label><br>
-    <input id="ANSI" readonly><br>
-
-    <label>Document Discriminator</label><br>
-    <input id="DCF" readonly><br>
-
-    <label>Inventory Control Number</label><br>
-    <input id="DCK" readonly><br>
-  </details>
-
-  <hr>
-
-  <button id="clear">Clear Results</button>
-</section>
-
-<script type="module">
-import { readBarcodes } from
-  "https://esm.sh/zxing-wasm/reader";
-
-const video = document.getElementById("video");
-const status = document.getElementById("status");
-const startButton = document.getElementById("start");
-const stopButton = document.getElementById("stop");
-
-const canvas = document.createElement("canvas");
-const context = canvas.getContext("2d", {
-  willReadFrequently: true
-});
-
-let stream = null;
-let scanning = false;
-let busy = false;
-let animationFrame = null;
-
-const fields = [
-  "DCS", "DAC", "DAD",
-  "DAQ", "DBD", "DBB", "DBA", "DBC",
-  "DAU", "DAY", "DAG", "DAI", "DAJ", "DAK",
-  "DCA", "DCB", "DCD",
-  "DCF", "DCK", "ANSI"
-];
-
-const truncationFields = ["DDE", "DDF", "DDG"];
-
-function clearFields() {
-  [...fields, ...truncationFields].forEach(code => {
-    const element = document.getElementById(code);
-    if (element) element.value = "";
-  });
-
-  document.getElementById("lastLabel").textContent =
-    "Last Name";
-
-  document.getElementById("firstLabel").textContent =
-    "First Name";
-
-  document.getElementById("middleLabel").textContent =
-    "Middle Name";
-}
-
-function parseBarcode(raw) {
-  const codes = [
-    ...fields.filter(code => code !== "ANSI"),
-    ...truncationFields
-  ].sort((a, b) => b.length - a.length);
-
-  const result = {};
-
-  const ansi = raw.match(/ANSI[^\r\n]*/);
-
-  if (ansi) {
-    result.ANSI = ansi[0].trim();
-  }
-
-  const regex = new RegExp(
-    `(?:^|[\\r\\n\\x1c\\x1d\\x1e\\x1f])` +
-    `(${codes.join("|")})([^\\r\\n\\x1c\\x1d\\x1e\\x1f]*)`,
-    "g"
-  );
-
-  let match;
-
-  while ((match = regex.exec(raw)) !== null) {
-    result[match[1]] = match[2].trim();
-  }
-
-  return result;
-}
-
-function populateFields(data) {
-  let count = 0;
-
-  fields.forEach(code => {
-    const input = document.getElementById(code);
-
-    if (data[code] !== undefined) {
-      let value = data[code];
-
-      // Convert sex codes to readable values.
-      if (code === "DBC") {
-        if (value === "1") value = "M";
-        else if (value === "2") value = "F";
-      }
-
-      input.value = value;
-      count++;
-    }
-  });
-
-  // Display truncation in the name labels.
-  const truncations = [
-    ["DDE", "lastLabel", "Last Name"],
-    ["DDF", "firstLabel", "First Name"],
-    ["DDG", "middleLabel", "Middle Name"]
-  ];
-
-  truncations.forEach(([code, labelId, name]) => {
-    const value = data[code];
-    const label = document.getElementById(labelId);
-
-    if (value === "T") {
-      label.textContent = name + " (truncated)";
-    } else if (value === "N") {
-      label.textContent = name + " (not truncated)";
-    } else if (value === "U") {
-      label.textContent = name + " (truncation unknown)";
-    }
-  });
-
-  return count;
-}
-
-async function scanFrame() {
-  if (!scanning) return;
-
-  if (
-    !busy &&
-    video.readyState >= 2 &&
-    video.videoWidth > 0
-  ) {
-    busy = true;
-
-    try {
-      canvas.width = video.videoWidth;
-      canvas.height = video.videoHeight;
-
-      context.drawImage(
-        video, 0, 0, canvas.width, canvas.height
-      );
-
-      const imageData = context.getImageData(
-        0, 0, canvas.width, canvas.height
-      );
-
-      const results = await readBarcodes(imageData, {
-        formats: ["PDF417"],
-        tryHarder: true,
-        maxNumberOfSymbols: 1
-      });
-
-      const barcode = results.find(
-        result => result.format === "PDF417"
-      );
-
-      if (barcode) {
-        const data = parseBarcode(barcode.text);
-        const count = populateFields(data);
-
-        if (count > 0) {
-          status.textContent =
-            `${count} fields detected successfully.`;
-
-          stopScanner();
-          return;
-        }
-      }
-
-    } catch (error) {
-      console.error(error);
-    } finally {
-      busy = false;
-    }
-  }
-
-  if (scanning) {
-    animationFrame = requestAnimationFrame(scanFrame);
-  }
-}
-
-async function startScanner() {
-  try {
-    clearFields();
-
-    status.textContent = "Starting camera...";
-
-    stream = await navigator.mediaDevices.getUserMedia({
-      video: {
-        facingMode: { ideal: "environment" },
-        width: { ideal: 1920 },
-        height: { ideal: 1080 }
-      },
-      audio: false
-    });
-
-    video.srcObject = stream;
-    await video.play();
-
-    scanning = true;
-
-    startButton.disabled = true;
-    stopButton.disabled = false;
-
-    status.textContent = "Scanning for PDF417 barcode...";
-
-    scanFrame();
-
-  } catch (error) {
-    status.textContent = "Camera error: " + error.message;
-  }
-}
-
-function stopScanner() {
-  scanning = false;
-
-  if (animationFrame) {
-    cancelAnimationFrame(animationFrame);
-  }
-
-  if (stream) {
-    stream.getTracks().forEach(track => track.stop());
-    stream = null;
-  }
-
-  video.srcObject = null;
-
-  startButton.disabled = false;
-  stopButton.disabled = true;
-
-  if (status.textContent === "Scanning for PDF417 barcode...") {
-    status.textContent = "Scanner stopped.";
-  }
-}
-
-startButton.addEventListener("click", startScanner);
-stopButton.addEventListener("click", stopScanner);
-
-document.getElementById("clear").addEventListener(
-  "click", () => {
-    clearFields();
-    status.textContent = "Results cleared.";
-  }
-);
-
-</script>
-</body>
-</html>
-
 }
 
 startButton.addEventListener("click", startScanner);
