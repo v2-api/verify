@@ -141,30 +141,56 @@ function clearFields() {
     "Middle Name";
 }
 
+
 function parseBarcode(raw) {
   const codes = [
     ...fields.filter(code => code !== "ANSI"),
     ...truncationFields
   ].sort((a, b) => b.length - a.length);
 
+  const codePattern = codes.join("|");
+
+  // Find the first actual driver's license field.
+  const firstFieldRegex = new RegExp(codePattern);
+  const firstField = firstFieldRegex.exec(raw);
+
   const result = {};
 
-  const ansi = raw.match(/ANSI[^\r\n]*/);
-
-  if (ansi) {
-    result.ANSI = ansi[0].trim();
+  if (!firstField) {
+    // Still attempt to recover the ANSI header.
+    const ansi = raw.match(/ANSI[^\r\n]*/);
+    if (ansi) result.ANSI = ansi[0].trim();
+    return result;
   }
 
+  // Keep the ANSI header separate from the license fields.
+  const ansiIndex = raw.indexOf("ANSI");
+
+  if (ansiIndex !== -1 && ansiIndex < firstField.index) {
+    result.ANSI = raw
+      .slice(ansiIndex, firstField.index)
+      .replace(/[\x1c\x1d\x1e\x1f]+/g, " ")
+      .trim();
+  }
+
+  // Parse all remaining fields, including fields on the same line.
+  const data = raw.slice(firstField.index);
+
   const regex = new RegExp(
-    `(?:^|[\\r\\n\\x1c\\x1d\\x1e\\x1f])` +
-    `(${codes.join("|")})([^\\r\\n\\x1c\\x1d\\x1e\\x1f]*)`,
+    `(${codePattern})([\\s\\S]*?)(?=(${codePattern})|$)`,
     "g"
   );
 
   let match;
 
-  while ((match = regex.exec(raw)) !== null) {
-    result[match[1]] = match[2].trim();
+  while ((match = regex.exec(data)) !== null) {
+    const code = match[1];
+
+    const value = match[2]
+      .replace(/[\r\n\x1c\x1d\x1e\x1f]/g, " ")
+      .trim();
+
+    result[code] = value;
   }
 
   return result;
